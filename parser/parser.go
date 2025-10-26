@@ -27,7 +27,7 @@ func (self *Parser) Current() (byte, error) {
 		return 0, errors.New("cannot access bytes outside of source")
 	}
 
-	return self.Source[self.Pos], nil
+	return self.Source[self.Pos-1], nil
 }
 
 func (self *Parser) Peek() (byte, error) {
@@ -96,10 +96,15 @@ func (self *Parser) ReadCommand() {
 
 func (self *Parser) readCharSequence(term byte) bool {
 	self.repetitiveConsumption(func(parser *Parser, char byte) bool {
+		if char == '\\' {
+			self.Consume()
+			return true
+		}
+
 		return char != term
 	})
 
-	char, err := self.Current()
+	char, err := self.Peek()
 	if err != nil {
 		return false
 	}
@@ -161,22 +166,21 @@ func (self *Parser) ReadNumeric(arguments *[]Argument) error {
 			return err
 		}
 
-		base = numericPrefixes[pref]
-		if base == 0 {
-			return fmt.Errorf("invalid numeric prefix: '%c'", pref)
-		}
+		if !unicode.IsDigit(rune(pref)) {
+			if b, ok := numericPrefixes[pref]; ok {
+				self.Consume()
 
-		self.Consume()
+				base = b
+			} else {
+				return fmt.Errorf("invalid numeric prefix: '%c'", pref)
+			}
+		}
 	}
 
 	self.readInt(base)
 
 	char, err = self.Peek()
-	if err != nil {
-		return err
-	}
-
-	if char == '.' {
+	if char == '.' || err == nil {
 		self.Consume()
 
 		self.readInt(base)
@@ -213,7 +217,10 @@ func (self *Parser) Parse() ([]Argument, error) {
 		}
 
 		if unicode.IsDigit(rune(char)) {
-			self.ReadNumeric(&arguments)
+			if err := self.ReadNumeric(&arguments); err != nil {
+				return arguments, err
+			}
+
 			continue
 		}
 
@@ -236,7 +243,11 @@ func (self *Parser) Parse() ([]Argument, error) {
 
 			// Negative Numeric
 			if unicode.IsDigit(rune(char)) {
-				self.ReadNumeric(&arguments)
+				self.Consume()
+				if err := self.ReadNumeric(&arguments); err != nil {
+					return arguments, err
+				}
+
 				continue
 			}
 
